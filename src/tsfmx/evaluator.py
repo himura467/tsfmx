@@ -1,23 +1,35 @@
-"""Evaluator for multimodal decoder models."""
+"""Evaluator for multimodal forecasters."""
+
+from typing import Any, Protocol
 
 import torch
 from torch.utils.data import DataLoader
 
-from tsfmx.decoder import MultimodalDecoder
 from tsfmx.types import Batch, EvaluationMetrics
 
 
+class Forecaster(Protocol):
+    """What the evaluator needs of a model, which `MultimodalDecoder` provides."""
+
+    def eval(self) -> Any:
+        """Switch to evaluation mode."""
+
+    def forecast(self, batch: Batch, device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return (forecast, context, horizon) for a batch, all on device."""
+        ...
+
+
 class MultimodalEvaluator:
-    """Computes evaluation metrics for a multimodal decoder.
+    """Computes evaluation metrics for a multimodal forecaster.
 
     Passes `text_embeddings` to the model when present in a batch; otherwise evaluates without text.
     """
 
-    def __init__(self, model: MultimodalDecoder, device: torch.device) -> None:
+    def __init__(self, model: Forecaster, device: torch.device) -> None:
         """Initialize MultimodalEvaluator.
 
         Args:
-            model: Multimodal decoder model to evaluate.
+            model: Forecaster to evaluate.
             device: Device to run inference on.
         """
         self.model = model

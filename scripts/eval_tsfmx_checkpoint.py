@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Evaluate a tsfmx checkpoint on Time-MMD test splits and write per-domain MSE/MAE to JSON."""
+"""Evaluate a tsfmx or baseline checkpoint on Time-MMD test splits and write per-domain MSE/MAE to JSON."""
 
 import argparse
 import json
 from pathlib import Path
 
-from examples.time_mmd.builders import build_decoder
+from examples.baselines.builders import load_forecaster
 from examples.time_mmd.configs.forecast import ForecastConfig
 from examples.time_mmd.configs.model import ModelConfig
 from tsfmx.data.splits import DomainSpec, load_fold_datasets
 from tsfmx.data.collate import collate_fn_for_mode
 from tsfmx.data.loader import build_dataloader
 from tsfmx.evaluator import MultimodalEvaluator
-from tsfmx.types import TrainingMode
 from tsfmx.utils.device import resolve_device
 from tsfmx.utils.logging import setup_logger
 
@@ -48,10 +47,7 @@ def main() -> int:
     forecast_config = ForecastConfig.from_yaml(Path(args.forecast_config)) if args.forecast_config else ForecastConfig()
 
     device = resolve_device()
-    model = build_decoder(model_config, device)
-
-    mode: TrainingMode = model.load_checkpoint(Path(args.checkpoint_path))
-    model.eval()
+    model, mode, text_tokens = load_forecaster(Path(args.checkpoint_path), model_config, forecast_config, device)
 
     collate_fn = collate_fn_for_mode(mode)
     evaluator = MultimodalEvaluator(model, device)
@@ -70,7 +66,7 @@ def main() -> int:
                 horizon_len=forecast_config.horizon_len,
                 cache_dir=Path(args.cache_dir),
                 mode=mode,
-                text_tokens=model.config.fusion_type == "cross_attention",
+                text_tokens=text_tokens,
             )
         except Exception as e:
             _logger.warning("Skipping %s: %s", domain, e)

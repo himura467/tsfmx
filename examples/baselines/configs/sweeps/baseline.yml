@@ -1,0 +1,33 @@
+method: bayes
+
+# Selecting on test/mse would tune the hyperparameters on the split the reported numbers come from.
+metric:
+  name: val/best_loss
+  goal: minimize
+
+# Epochs, schedule, warmup and weight decay match the tsfmx sweeps. Batch size and learning rate cover
+# the official settings instead: 16, 32 and 128, and 1e-4 to 1e-3 with a decade on either side.
+parameters:
+  batch_size:
+    values: [16, 32, 64, 128]
+
+  num_epochs:
+    values: [5, 10, 15, 20, 25, 30]
+
+  learning_rate:
+    distribution: log_uniform_values
+    min: 1e-5
+    max: 1e-2
+
+  lr_scheduler_type:
+    values: ["linear", "cosine"]
+
+  warmup_steps:
+    distribution: uniform
+    min: 0.0
+    max: 0.1
+
+  weight_decay:
+    distribution: log_uniform_values
+    min: 1e-4
+    max: 1e-1
