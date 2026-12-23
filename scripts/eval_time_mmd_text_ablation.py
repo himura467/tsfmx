@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate a tsfmx checkpoint on Time-MMD test splits under text ablations and write results to JSON."""
+"""Evaluate a tsfmx or baseline checkpoint on Time-MMD test splits under text ablations and write results to JSON."""
 
 import argparse
 import json
@@ -9,7 +9,8 @@ import numpy as np
 import torch
 from torch.utils.data import ConcatDataset
 
-from examples.time_mmd.builders import build_decoder, build_text_encoder
+from examples.baselines.builders import load_forecaster
+from examples.time_mmd.builders import build_text_encoder
 from examples.time_mmd.configs.forecast import ForecastConfig
 from examples.time_mmd.configs.model import ModelConfig
 from tsfmx.data.splits import DomainSpec, load_split_dataset
@@ -225,9 +226,7 @@ def main() -> int:
     device = resolve_device()
     _logger.info("Using device: %s", device)
 
-    model = build_decoder(model_config, device)
-    mode: TrainingMode = model.load_checkpoint(Path(args.checkpoint_path))
-    model.eval()
+    model, mode, text_tokens = load_forecaster(Path(args.checkpoint_path), model_config, forecast_config, device)
     _logger.info("Loaded %s-mode checkpoint from %s", mode, args.checkpoint_path)
 
     if mode == "adapter":
@@ -254,7 +253,7 @@ def main() -> int:
                 horizon_len=forecast_config.horizon_len,
                 cache_dir=Path(args.cache_dir),
                 mode=mode,
-                text_tokens=model.config.fusion_type == "cross_attention",
+                text_tokens=text_tokens,
             )
         except Exception as e:
             _logger.warning("Skipping %s: %s", domain, e)

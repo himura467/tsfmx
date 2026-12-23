@@ -16,11 +16,15 @@
 #   cross_attention           Each context patch attends to its own report's tokens.
 #   cross_attention_forecast  Each forecast position attends to the tokens of the report in force at the
 #                             forecast origin, which describes the horizon rather than the context.
+# So are three published text-fusion methods, trained on the same samples:
+#
+#   fiats, tats, gpt4mts      See examples/baselines/models.py.
+#
 # Sweeps run one after another because each mode's trials share outputs/sweeps/<mode>/checkpoints.
 #
 # Usage: ./scripts/run_germany_wind_text_controls.sh [COUNT]
 #   COUNT          Trials per sweep (default 30).
-#   CONDITIONS     Subset to run, e.g. "constant centered" (default: all four, without the cross_attention ones).
+#   CONDITIONS     Subset to run, e.g. "constant centered" (default: the first four).
 #   SEED           Seed shared by every sweep (default 42).
 #   FUSION_SWEEP   Fusion search space (default fusion_1layer.yml; centering is exact only for one layer).
 #   AUGMENT_TRAIN  1 trains on the augmented cache, patch_len times the plain one; 0 on the plain one (default 1).
@@ -34,6 +38,7 @@ AUGMENT_TRAIN="${AUGMENT_TRAIN:-1}"
 ADAPTER_SWEEP="examples/time_mmd/configs/sweeps/adapter.yml"
 CROSS_ATTENTION_SWEEP="examples/time_mmd/configs/sweeps/fusion_cross_attention.yml"
 CROSS_ATTENTION_FORECAST_SWEEP="examples/time_mmd/configs/sweeps/fusion_cross_attention_forecast.yml"
+BASELINE_SWEEP="examples/baselines/configs/sweeps/baseline.yml"
 MODEL_CONFIG="examples/time_mmd/configs/models/chronos.yml"
 DATASET_CONFIG="examples/fidel_ts/configs/datasets/germany_renewable_energy_grid.yml"
 ENTITIES=(wind_50Hertz wind_Amprion wind_TenneT wind_TransnetBW)
@@ -104,6 +109,10 @@ for condition in $CONDITIONS; do
             uv run python scripts/tune_time_mmd_fusion_sweep.py --sweep-config "$CROSS_ATTENTION_FORECAST_SWEEP" \
                 "${common_args[@]}"
             ;;
+        fiats | tats | gpt4mts)
+            uv run python scripts/tune_baseline_sweep.py --baseline "$condition" --sweep-config "$BASELINE_SWEEP" \
+                "${common_args[@]}"
+            ;;
         *)
             echo "Unknown condition: $condition" >&2
             exit 1
@@ -121,10 +130,12 @@ for condition in $CONDITIONS; do
     # Only heads that see sample-specific text have ablations worth reading: under centering
     # `mean` collapses onto `drop`, which leaves `shuffle` as the test of reading.
     # Cross-attention reads tokens, which `mean` does not perturb, so it gets the others.
+    # The baselines have no text-free path for `drop` to select.
     ablations=()
     case "$condition" in
         text | centered) ablations=(none drop mean shuffle time_matched_shuffle cross_domain) ;;
         cross_attention | cross_attention_forecast) ablations=(none drop shuffle time_matched_shuffle cross_domain) ;;
+        fiats | tats | gpt4mts) ablations=(none mean shuffle time_matched_shuffle cross_domain) ;;
     esac
     if (( ${#ablations[@]} )); then
         echo "=== Text ablations: $condition ==="
@@ -146,7 +157,8 @@ from pathlib import Path
 
 out_dir = Path(sys.argv[1])
 entities = sys.argv[2:]
-conditions = ["adapter", "text", "constant", "centered", "cross_attention", "cross_attention_forecast"]
+conditions = ["adapter", "text", "constant", "centered", "cross_attention", "cross_attention_forecast",
+              "fiats", "tats", "gpt4mts"]
 metrics = {}
 for condition in conditions:
     path = out_dir / condition / "test_metrics.json"

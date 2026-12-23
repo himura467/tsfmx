@@ -338,6 +338,22 @@ read -rs WANDB_API_KEY && export WANDB_API_KEY
 
 Two further conditions, `cross_attention` and `cross_attention_forecast`, run only when named, e.g. `CONDITIONS="cross_attention cross_attention_forecast"`. Instead of one mean-pooled embedding per patch, their head attends to the token embeddings of a report, with the output projection starting at zero so training departs from the text-free forecast. In `cross_attention` each context patch reads its own patch's report. In `cross_attention_forecast` every forecast position Chronos-2 appends for the horizon reads the report in force at the forecast origin: a weather forecast describes the horizon, not the context, and each position, carrying its own time encoding, can read the part it covers. TimesFM forecasts from its last context position and has no such positions, so it supports only the first. Both read caches built with `--text-tokens` on `cache_fidel_ts_datasets.py`, which the script builds when either is named; they store each distinct report's tokens once, in half precision, and share them across samples. Their sweeps, `fusion_cross_attention.yml` and `fusion_cross_attention_forecast.yml`, keep the optimizer space of `fusion_1layer.yml` and add the head count. `--constant-text` and `--center-text` act on the linear projection and do not apply, and of the ablations only `drop`, `shuffle`, `time_matched_shuffle` and `cross_domain` perturb tokens, so those are the ones they get.
 
+### Comparing with published fusion methods
+
+Published Fidel-TS scores use other horizons and normalizations, so three text-fusion methods are reimplemented in [examples/baselines/models.py](examples/baselines/models.py) and trained on the caches above:
+
+| Condition | Method | How text enters |
+| --- | --- | --- |
+| `fiats` | [FIATS](https://github.com/VEWOXIC/TGTSF) | The horizon positions, carrying text, query the encoded context |
+| `tats` | [TaTS](https://github.com/iDEA-iSAIL-Lab-UIUC/TaTS) on iTransformer | Extra variates beside the series |
+| `gpt4mts` | [GPT4MTS](https://github.com/Flora-jia-jfr/GPT4MTS-Prompt-based-Large-Language-Model-for-Multimodal-Time-series-Forecasting) | Soft prompts before the series in a mostly frozen GPT-2 |
+
+```sh
+CONDITIONS="fiats tats gpt4mts" ./scripts/run_germany_wind_text_controls.sh 30
+```
+
+They share the samples, text embeddings, seed, trial count and selection on validation MSE of the conditions above, so set `AUGMENT_TRAIN` as it was for those. `baseline.yml` searches larger batch sizes and learning rates than the tsfmx sweeps, around the official settings, since these models, apart from the GPT-2 inside GPT4MTS, train from scratch. The module docstring and each class list the departures from the official code; the main one is that FIATS reads only the report in force at the forecast origin, where the official code also reads those issued during the horizon. None of the three builds on Chronos-2, so a gap to `text` mixes the fusion method with the backbone. [tune_baseline_sweep.py](scripts/tune_baseline_sweep.py) never loads the test split; the evaluation scripts recognize the checkpoints it writes.
+
 ### Repeating a comparison under several seeds
 
 One sweep per condition yields one checkpoint per condition, so a comparison between them mixes the difference being measured with two sources of noise: the seed that trained each checkpoint, and the luck of which configuration topped its sweep. [export_sweep_trial_config.py](scripts/export_sweep_trial_config.py) takes a finished sweep and writes one of its trials — ranked by the sweep's own metric — as a sweep config that fixes every parameter, so the trial can be re-trained as it was:
