@@ -321,12 +321,10 @@ class FidelTsDataset(MultimodalDatasetBase):
             if column not in frame.columns:
                 raise ValueError(f"Column {column!r} not in {self._time_series_path} (has {list(frame.columns)})")
 
-        # utc=True because a local-time column crosses daylight saving twice a year, and mixed
-        # offsets otherwise parse to an object column that cannot be compared against the reports.
-        times: npt.NDArray[np.int64] = np.asarray(
-            pd.to_datetime(frame[self.timestamp_column], utc=True).dt.tz_localize(None).to_numpy(),
-            dtype="datetime64[ns]",
-        ).astype(np.int64)
+        # Reports are keyed by local time without an offset, so the series is read on the same clock:
+        # converting it to UTC instead would compare the two an hour or two apart.
+        local_times = frame[self.timestamp_column].str.replace(r"[+-]\d{2}:\d{2}$", "", regex=True)
+        times: npt.NDArray[np.int64] = np.asarray(pd.to_datetime(local_times), dtype="datetime64[ns]").astype(np.int64)
         values = frame[self.target_column].to_numpy(dtype=np.float64)
         # Floored against the whole series rather than the split, so the scale does not depend on
         # which split a window landed in.
