@@ -120,11 +120,11 @@ for condition in $CONDITIONS; do
 
     # Only heads that see sample-specific text have ablations worth reading: under centering
     # `mean` collapses onto `drop`, which leaves `shuffle` as the test of reading.
-    # Cross-attention reads tokens, which `mean` does not perturb, so it gets the other three.
+    # Cross-attention reads tokens, which `mean` does not perturb, so it gets the others.
     ablations=()
     case "$condition" in
-        text | centered) ablations=(none drop mean shuffle cross_domain) ;;
-        cross_attention | cross_attention_forecast) ablations=(none drop shuffle cross_domain) ;;
+        text | centered) ablations=(none drop mean shuffle time_matched_shuffle cross_domain) ;;
+        cross_attention | cross_attention_forecast) ablations=(none drop shuffle time_matched_shuffle cross_domain) ;;
     esac
     if (( ${#ablations[@]} )); then
         echo "=== Text ablations: $condition ==="
