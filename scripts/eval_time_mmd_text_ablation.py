@@ -270,6 +270,12 @@ def main() -> int:
         _logger.warning("Dropping 'cross_domain': it needs at least 2 domains, but only %s loaded", loaded)
         ablations = [a for a in ablations if a != "cross_domain"]
 
+    if "time_matched_shuffle" in ablations and any(
+        "prediction_time" not in d[0]["metadata"] for d in datasets.values()
+    ):
+        _logger.warning("Dropping 'time_matched_shuffle': %s samples carry no prediction time", args.dataset)
+        ablations = [a for a in ablations if a != "time_matched_shuffle"]
+
     encode = _build_encode_fn(model_config, device) if any(a in ORACLE_ABLATIONS for a in ablations) else None
 
     evaluator = MultimodalEvaluator(model, device)

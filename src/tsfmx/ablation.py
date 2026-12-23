@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sized
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
@@ -22,6 +23,7 @@ TextAblation = Literal[
     "drop",
     "mean",
     "shuffle",
+    "time_matched_shuffle",
     "cross_domain",
     "permute_patches",
     "noise",
@@ -34,6 +36,7 @@ TEXT_ABLATIONS: tuple[TextAblation, ...] = (
     "drop",
     "mean",
     "shuffle",
+    "time_matched_shuffle",
     "cross_domain",
     "permute_patches",
     "noise",
@@ -75,6 +78,31 @@ def derangement(size: int, seed: int) -> npt.NDArray[np.int64]:
             j = (i + 1) % size
             perm[i], perm[j] = perm[j], perm[i]
     return perm.astype(np.int64)
+
+
+def _time_matched_derangement(dataset: Dataset[PreprocessedSample], seed: int) -> npt.NDArray[np.int64]:
+    """Build a derangement that only pairs samples forecast from the same month and hour of day.
+
+    Args:
+        dataset: Dataset whose samples carry a 'prediction_time' in their metadata.
+        seed: Seed for the permutation.
+
+    Returns:
+        Array where result[i] != i shares the month and the hour of i.
+
+    Raises:
+        ValueError: If a month and hour hold a single sample, which has no partner.
+    """
+    groups: dict[tuple[int, int], list[int]] = {}
+    for i in range(len(cast(Sized, dataset))):
+        time = datetime.fromisoformat(dataset[i]["metadata"]["prediction_time"])
+        groups.setdefault((time.month, time.hour), []).append(i)
+
+    perm = np.empty(sum(map(len, groups.values())), dtype=np.int64)
+    for members in groups.values():
+        indices = np.array(members)
+        perm[indices] = indices[derangement(len(indices), seed)]
+    return perm
 
 
 def _copy_text(source: PreprocessedSample, target: PreprocessedSample) -> None:
@@ -156,6 +184,9 @@ class TextAblatedDataset(Dataset[PreprocessedSample]):
       means the fusion output carries no sample-specific information and has collapsed to a
       learned constant, which `drop` and `shuffle` together can only suggest.
     - shuffle: isolates whether the model uses the content of the text or its mere presence.
+    - time_matched_shuffle: shuffles only among samples of the same month and hour of day. Text
+      can name the season and the time of day, which `shuffle` destroys along with the rest of
+      the content; here both survive, so a degradation means the model reads more than the clock.
     - cross_domain: pairs each sample with another domain's text by position. Where `shuffle`
       leaves the domain intact, this destroys it too, separating text the model reads from
       text it only uses to recognize which domain a sample came from.
@@ -220,10 +251,20 @@ class TextAblatedDataset(Dataset[PreprocessedSample]):
 
         self._validate()
 
-        self._perm = derangement(self._len, seed) if ablation == "shuffle" else None
+        self._perm = self._build_permutation()
         self._mean_embeddings = self._compute_mean_embeddings() if ablation == "mean" else None
         self._noise_std = self._estimate_noise_std() if ablation == "noise" else 0.0
         self._oracle_embeddings = self._compute_oracle_embeddings() if ablation in ORACLE_ABLATIONS else None
+
+    def _build_permutation(self) -> npt.NDArray[np.int64] | None:
+        """Pair each sample with the one whose text it receives, for the shuffling ablations."""
+        match self.ablation:
+            case "shuffle":
+                return derangement(self._len, self.seed)
+            case "time_matched_shuffle":
+                return _time_matched_derangement(self.dataset, self.seed)
+            case _:
+                return None
 
     def _validate(self) -> None:
         if self.ablation in ("none", "drop"):
@@ -232,13 +273,16 @@ class TextAblatedDataset(Dataset[PreprocessedSample]):
         probe = self.dataset[0]
         if "text_embeddings" not in probe:
             raise ValueError(f"Ablation {self.ablation!r} requires samples with 'text_embeddings'")
-        if "text_tokens" in probe and self.ablation not in ("shuffle", "cross_domain"):
+        if "text_tokens" in probe and self.ablation not in ("shuffle", "time_matched_shuffle", "cross_domain"):
             # The other ablations rewrite pooled embeddings only, which cross-attention never reads,
             # so its metrics would match 'none' and pass for robustness.
             raise ValueError(f"Ablation {self.ablation!r} does not perturb 'text_tokens'")
 
         if self.ablation == "shuffle" and self._len < 2:
             raise ValueError("Ablation 'shuffle' requires at least 2 samples to pair text across")
+
+        if self.ablation == "time_matched_shuffle" and "prediction_time" not in probe["metadata"]:
+            raise ValueError("Ablation 'time_matched_shuffle' requires samples with a 'prediction_time'")
 
         if self.ablation == "cross_domain":
             if self.donor is None:
@@ -374,7 +418,7 @@ class TextAblatedDataset(Dataset[PreprocessedSample]):
             result["text_embeddings"] = self._mean_embeddings
             return result
 
-        if self._perm is not None:  # non-None exactly for the 'shuffle' ablation
+        if self._perm is not None:  # non-None exactly for the shuffling ablations
             _copy_text(self.dataset[int(self._perm[index])], result)
             return result
 
