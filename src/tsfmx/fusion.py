@@ -103,9 +103,7 @@ class MultimodalFusion(nn.Module):
         adds. With a single bias-free Linear the projection of `mean` can reach any vector, which
         makes the control equivalent to a learned bias of the same optimizer and search space.
 
-        Samples whose text is withheld (all-zero embeddings, as training-time text dropout
-        produces) stay zero, so dropout still skips fusion for them. Mutually exclusive with
-        centering, which would reduce the constant to zero.
+        Mutually exclusive with centering, which would reduce the constant to zero.
 
         Args:
             mean: Mean text embedding of the training split, of shape (text_embedding_dims,).
@@ -118,13 +116,14 @@ class MultimodalFusion(nn.Module):
 
     @override
     def forward(self, ts_embeddings: torch.Tensor, text_embeddings: torch.Tensor) -> torch.Tensor:
-        """Project text_embeddings to ts_embedding_dims and add to ts_embeddings."""
-        if self.constant_text:
-            present = text_embeddings.ne(0).any(dim=-1, keepdim=True).to(text_embeddings.dtype)
-            inputs = present * self.text_mean
-        else:
-            inputs = text_embeddings - self.text_mean
-        projected: torch.Tensor = self.projection(inputs)
+        """Project text_embeddings to ts_embedding_dims and add to ts_embeddings.
+
+        Text that is withheld (all-zero embeddings, as training-time text dropout produces) stays
+        zero under centering and constant text too, so fusion adds nothing for it.
+        """
+        present = text_embeddings.ne(0).any(dim=-1, keepdim=True)
+        inputs = self.text_mean if self.constant_text else text_embeddings - self.text_mean
+        projected: torch.Tensor = self.projection(present * inputs)
         return ts_embeddings + projected
 
     def freeze_parameters(self) -> None:
